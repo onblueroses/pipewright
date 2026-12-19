@@ -7,6 +7,7 @@ import { fetchWithRetry } from "../../../utils/http.js";
 // =============================================================================
 
 const TWITTERAPI_BASE_URL = "https://api.twitterapi.io";
+const BLIPBIRD_BASE_URL = "https://api.blipbird.com";
 
 // =============================================================================
 // Types
@@ -46,6 +47,7 @@ interface TwitterApiTweet {
 }
 
 interface TwitterApiSearchResponse {
+	status?: string;
 	tweets: TwitterApiTweet[];
 	has_next_page: boolean;
 	next_cursor: string;
@@ -163,30 +165,31 @@ function buildTwitterSearchQuery(
 }
 
 /**
- * Search Twitter using TwitterAPI.io
+ * Search X using the configured monitor credential
  */
 async function searchTwitter(
+	baseUrl: string,
 	apiKey: string,
 	query: string,
 	queryType: "Latest" | "Top" = "Latest",
 ): Promise<TwitterApiSearchResponse> {
-	const url = new URL(`${TWITTERAPI_BASE_URL}/twitter/tweet/advanced_search`);
+	const url = new URL(`${baseUrl}/twitter/tweet/advanced_search`);
 	url.searchParams.set("query", query);
 	url.searchParams.set("queryType", queryType);
 
 	const response = await fetchWithRetry(url.toString(), {
 		method: "GET",
+		redirect: "error",
 		headers: {
 			"X-API-Key": apiKey,
 		},
 	});
 
-	if (!response.ok) {
-		const errorText = await response.text();
-		throw new Error(`Twitter API error: ${response.status} - ${errorText}`);
+	const data = (await response.json()) as TwitterApiSearchResponse;
+	if (data?.status === "error" || !Array.isArray(data?.tweets)) {
+		throw new Error("Invalid Twitter search response");
 	}
-
-	return response.json() as Promise<TwitterApiSearchResponse>;
+	return data;
 }
 
 // =============================================================================
@@ -196,8 +199,9 @@ async function searchTwitter(
 /**
  * Twitter Monitor Node
  *
- * Searches Twitter/X for posts matching keywords using TwitterAPI.io.
- * Requires `context.credentials.twitter.twitterApiIoKey` to be provided.
+ * Set `context.credentials.twitter.blipbirdApiKey` for a paid search page
+ * ($0.30 per 1,000 returned posts before maxResults is applied). Otherwise
+ * the legacy twitterApiIoKey selects the discontinued TwitterAPI.io service.
  *
  * @example
  * ```typescript
@@ -226,13 +230,14 @@ export const twitterMonitorNode = defineNode({
 				};
 			}
 
-			// Check for API key (prefer TwitterAPI.io key)
-			const apiKey = context.credentials?.twitter?.twitterApiIoKey;
+			const twitter = context.credentials?.twitter;
+			const blipbirdKey = twitter?.blipbirdApiKey?.trim();
+			const apiKey = blipbirdKey || twitter?.twitterApiIoKey?.trim();
 			if (!apiKey) {
 				return {
 					success: false,
 					error:
-						"Twitter API key not configured. Please provide context.credentials.twitter.twitterApiIoKey.",
+						"Twitter API key not configured. Set context.credentials.twitter.blipbirdApiKey for live searches.",
 				};
 			}
 
@@ -251,10 +256,15 @@ export const twitterMonitorNode = defineNode({
 			});
 
 			// Search tweets
-			const response = await searchTwitter(apiKey, query, "Latest");
+			const response = await searchTwitter(
+				blipbirdKey ? BLIPBIRD_BASE_URL : TWITTERAPI_BASE_URL,
+				apiKey,
+				query,
+				"Latest",
+			);
 
 			// Transform to unified format
-			const posts: TwitterPost[] = (response.tweets || [])
+			const posts: TwitterPost[] = response.tweets
 				.slice(0, input.maxResults || 50)
 				.map((tweet) => ({
 					id: tweet.id,

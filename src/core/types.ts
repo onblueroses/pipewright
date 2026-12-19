@@ -98,6 +98,8 @@ export interface KnownCredentials {
 		expiresAt?: number;
 		bearerToken?: string;
 		twitterApiIoKey?: string;
+		/** Opt into paid X searches for twitter-monitor only. */
+		blipbirdApiKey?: string;
 		consumerKey?: string;
 		consumerSecret?: string;
 		accessTokenSecret?: string;
